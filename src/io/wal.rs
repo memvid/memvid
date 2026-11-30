@@ -278,27 +278,6 @@ impl EmbeddedWal {
         Ok(())
     }
 
-    fn write_zero_header(&mut self, position: u64) -> Result<u64> {
-        self.assert_writable()?;
-        if self.region_size == 0 {
-            return Ok(0);
-        }
-        let mut pos = position % self.region_size;
-        let remaining = self.region_size - pos;
-        if remaining < ENTRY_HEADER_SIZE as u64 {
-            if remaining > 0 {
-                // Safe: remaining < ENTRY_HEADER_SIZE (48) so always fits in usize
-                #[allow(clippy::cast_possible_truncation)]
-                let zero_tail = vec![0u8; remaining as usize];
-                self.seek_and_write(pos, &zero_tail)?;
-            }
-            pos = 0;
-        }
-        let zero = [0u8; ENTRY_HEADER_SIZE];
-        self.seek_and_write(pos, &zero)?;
-        Ok(pos)
-    }
-
     fn seek_and_write(&mut self, position: u64, bytes: &[u8]) -> Result<()> {
         self.assert_writable()?;
         let pos = position % self.region_size;
@@ -312,14 +291,23 @@ impl EmbeddedWal {
         if self.read_only || self.region_size == 0 {
             return Ok(());
         }
-        // A short tail already terminates the scan. Clearing offset zero here
-        // would hide pending records at the end of the region.
-        if self.pending_bytes > 0 && self.region_size - self.write_head < ENTRY_HEADER_SIZE as u64 {
-            return Ok(());
+        let zero = [0u8; ENTRY_HEADER_SIZE];
+        let mut position = self.write_head;
+        let remaining = self.region_size - position;
+        if remaining < ENTRY_HEADER_SIZE as u64 {
+            // Growth exposes this tail to scans, even before the pending entries are checkpointed.
+            if remaining > 0 {
+                #[allow(clippy::cast_possible_truncation)]
+                let tail = &zero[..remaining as usize];
+                self.seek_and_write(position, tail)?;
+            }
+            if self.pending_bytes > 0 {
+                return Ok(());
+            }
+            position = 0;
         }
-        // Sentinel marks end of valid entries - always keep write_head in sync
-        let next = self.write_zero_header(self.write_head)?;
-        self.write_head = next;
+        self.seek_and_write(position, &zero)?;
+        self.write_head = position;
         Ok(())
     }
 
