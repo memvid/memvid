@@ -74,7 +74,7 @@ impl EmbeddedWal {
             file: clone,
             region_offset,
             region_size,
-            write_head: next_head % region_size,
+            write_head: next_head,
             checkpoint_head: header.wal_checkpoint_pos % region_size,
             pending_bytes,
             sequence,
@@ -144,7 +144,7 @@ impl EmbeddedWal {
         );
         self.write_record(self.write_head, next_sequence, payload)?;
 
-        self.write_head = (self.write_head + entry_size) % self.region_size;
+        self.write_head += entry_size;
         self.pending_bytes += entry_size;
         self.sequence = self.sequence.wrapping_add(1);
         self.appends_since_checkpoint = self.appends_since_checkpoint.saturating_add(1);
@@ -166,13 +166,14 @@ impl EmbeddedWal {
 
     pub fn record_checkpoint(&mut self, header: &mut Header) -> Result<()> {
         self.assert_writable()?;
-        self.checkpoint_head = self.write_head;
         self.pending_bytes = 0;
         self.appends_since_checkpoint = 0;
         self.checkpoint_sequence = self.sequence;
+        self.maybe_write_sentinel()?;
+        self.checkpoint_head = self.write_head;
         header.wal_checkpoint_pos = self.checkpoint_head;
         header.wal_sequence = self.checkpoint_sequence;
-        self.maybe_write_sentinel()
+        Ok(())
     }
 
     pub fn pending_records(&mut self) -> Result<Vec<WalRecord>> {
@@ -189,7 +190,7 @@ impl EmbeddedWal {
             .filter(|entry| entry.sequence > self.checkpoint_sequence)
             .map(|entry| entry.total_size)
             .sum();
-        self.write_head = next_head % self.region_size;
+        self.write_head = next_head;
         if !self.read_only {
             self.initialise_sentinel()?;
         }
@@ -277,27 +278,6 @@ impl EmbeddedWal {
         Ok(())
     }
 
-    fn write_zero_header(&mut self, position: u64) -> Result<u64> {
-        self.assert_writable()?;
-        if self.region_size == 0 {
-            return Ok(0);
-        }
-        let mut pos = position % self.region_size;
-        let remaining = self.region_size - pos;
-        if remaining < ENTRY_HEADER_SIZE as u64 {
-            if remaining > 0 {
-                // Safe: remaining < ENTRY_HEADER_SIZE (48) so always fits in usize
-                #[allow(clippy::cast_possible_truncation)]
-                let zero_tail = vec![0u8; remaining as usize];
-                self.seek_and_write(pos, &zero_tail)?;
-            }
-            pos = 0;
-        }
-        let zero = [0u8; ENTRY_HEADER_SIZE];
-        self.seek_and_write(pos, &zero)?;
-        Ok(pos)
-    }
-
     fn seek_and_write(&mut self, position: u64, bytes: &[u8]) -> Result<()> {
         self.assert_writable()?;
         let pos = position % self.region_size;
@@ -311,12 +291,23 @@ impl EmbeddedWal {
         if self.read_only || self.region_size == 0 {
             return Ok(());
         }
-        if self.pending_bytes >= self.region_size {
-            return Ok(());
+        let zero = [0u8; ENTRY_HEADER_SIZE];
+        let mut position = self.write_head;
+        let remaining = self.region_size - position;
+        if remaining < ENTRY_HEADER_SIZE as u64 {
+            // Growth exposes this tail to scans, even before the pending entries are checkpointed.
+            if remaining > 0 {
+                #[allow(clippy::cast_possible_truncation)]
+                let tail = &zero[..remaining as usize];
+                self.seek_and_write(position, tail)?;
+            }
+            if self.pending_bytes > 0 {
+                return Ok(());
+            }
+            position = 0;
         }
-        // Sentinel marks end of valid entries - always keep write_head in sync
-        let next = self.write_zero_header(self.write_head)?;
-        self.write_head = next;
+        self.seek_and_write(position, &zero)?;
+        self.write_head = position;
         Ok(())
     }
 
@@ -492,6 +483,39 @@ mod tests {
         let records = wal.pending_records().expect("after append");
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].payload, vec![0xCC; 32]);
+    }
+
+    #[test]
+    fn pending_tail_survives_open_until_checkpoint() {
+        for tail in [0, 20] {
+            let entry = b"pending entry";
+            let size = 512;
+            let (file, mut header) = prepare_wal(size);
+            let mut wal = EmbeddedWal::open(&file, &header).unwrap();
+            let filler = size as usize - 2 * ENTRY_HEADER_SIZE - entry.len() - tail;
+            wal.append_entry(&vec![b'x'; filler]).unwrap();
+            wal.record_checkpoint(&mut header).unwrap();
+            let sequence = wal.append_entry(entry).unwrap();
+            drop(wal);
+
+            let mut wal = EmbeddedWal::open(&file, &header).unwrap();
+            assert_eq!(
+                wal.pending_records().unwrap(),
+                vec![WalRecord {
+                    sequence,
+                    payload: entry.to_vec()
+                }],
+                "tail size {tail}"
+            );
+            assert!(wal.append_entry(b"must not overwrite pending WAL").is_err());
+            wal.record_checkpoint(&mut header).unwrap();
+            let next = wal.append_entry(b"after checkpoint").unwrap();
+            assert_eq!(next, sequence + 1);
+            assert_eq!(
+                wal.pending_records().unwrap()[0].payload,
+                b"after checkpoint"
+            );
+        }
     }
 
     #[test]

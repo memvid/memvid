@@ -4177,3 +4177,38 @@ pub(crate) fn merge_unique(target: &mut Vec<String>, additions: Vec<String>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wal_growth_preserves_pending_entry_with_a_reused_short_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut mem = Memvid::create(dir.path().join("wal-tail.mv2")).unwrap();
+        let original_wal_size = mem.header.wal_size;
+        let max_payload = usize::try_from(original_wal_size - WAL_ENTRY_HEADER_SIZE).unwrap();
+
+        mem.append_wal_entry(&vec![0xA5; max_payload]).unwrap();
+        mem.wal.record_checkpoint(&mut mem.header).unwrap();
+
+        let pending = vec![0x5A; max_payload - 20];
+        let sequence = mem.append_wal_entry(&pending).unwrap();
+        let next = mem.append_wal_entry(b"triggers WAL growth").unwrap();
+
+        assert!(mem.header.wal_size > original_wal_size);
+        assert_eq!(
+            mem.wal.pending_records().unwrap(),
+            vec![
+                WalRecord {
+                    sequence,
+                    payload: pending,
+                },
+                WalRecord {
+                    sequence: next,
+                    payload: b"triggers WAL growth".to_vec(),
+                },
+            ]
+        );
+    }
+}
