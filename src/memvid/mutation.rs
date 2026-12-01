@@ -3032,6 +3032,11 @@ impl Memvid {
         }
 
         self.data_end = cursor;
+        // the payload region now ends where the rewritten live frames end. without
+        // updating these, rebuild_indexes appends the new indexes after the old
+        // (stale) payload end and never truncates, so the file never shrinks.
+        self.cached_payload_end = cursor;
+        self.header.footer_offset = cursor;
 
         self.toc.segments.clear();
         self.toc.indexes.lex_segments.clear();
@@ -3060,6 +3065,18 @@ impl Memvid {
         }
 
         self.rebuild_indexes(&[], &[])?;
+
+        // rebuild_indexes does not rewrite the sketch track, so its manifest would
+        // still point past the truncated end of the file. re-persist it and then
+        // finalize the same way commit does so the header is current.
+        if !self.sketch_track.is_empty() {
+            self.persist_sketch_track()?;
+        }
+        self.rewrite_toc_footer()?;
+        self.header.toc_checksum = self.toc.toc_checksum;
+        self.wal.record_checkpoint(&mut self.header)?;
+        self.header.toc_checksum = self.toc.toc_checksum;
+        crate::persist_header(&mut self.file, &self.header)?;
         self.file.sync_all()?;
         Ok(())
     }
