@@ -3008,8 +3008,25 @@ impl Memvid {
             .cloned()
             .collect();
         for frame in frames {
-            let bytes = self.read_frame_payload_bytes(&frame)?;
-            active_payloads.insert(frame.id, bytes);
+            match self.read_frame_payload_bytes(&frame) {
+                Ok(bytes) => {
+                    active_payloads.insert(frame.id, bytes);
+                }
+                Err(err) => {
+                    // the payload is already unreadable through every normal path, so
+                    // keeping the frame only preserves a broken entry. drop it so the
+                    // rest of the file can still be compacted.
+                    tracing::warn!(
+                        frame_id = frame.id,
+                        uri = frame.uri.as_deref().unwrap_or(""),
+                        error = %err,
+                        "vacuum: dropping frame with unreadable payload"
+                    );
+                    if let Some(entry) = self.toc.frames.get_mut(frame.id as usize) {
+                        entry.status = FrameStatus::Deleted;
+                    }
+                }
+            }
         }
 
         let mut cursor = self.header.wal_offset + self.header.wal_size;
