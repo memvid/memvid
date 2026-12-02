@@ -3022,8 +3022,25 @@ impl Memvid {
             .cloned()
             .collect();
         for frame in frames {
-            let bytes = self.read_frame_payload_bytes(&frame)?;
-            active_payloads.insert(frame.id, bytes);
+            match self.read_frame_payload_bytes(&frame) {
+                Ok(bytes) => {
+                    active_payloads.insert(frame.id, bytes);
+                }
+                Err(err) => {
+                    // the payload is already unreadable through every normal path, so
+                    // keeping the frame only preserves a broken entry. drop it so the
+                    // rest of the file can still be compacted.
+                    tracing::warn!(
+                        frame_id = frame.id,
+                        uri = frame.uri.as_deref().unwrap_or(""),
+                        error = %err,
+                        "vacuum: dropping frame with unreadable payload"
+                    );
+                    if let Some(entry) = self.toc.frames.get_mut(frame.id as usize) {
+                        entry.status = FrameStatus::Deleted;
+                    }
+                }
+            }
         }
 
         let mut cursor = self.header.wal_offset + self.header.wal_size;
@@ -3046,6 +3063,11 @@ impl Memvid {
         }
 
         self.data_end = cursor;
+        // the payload region now ends where the rewritten live frames end. without
+        // updating these, rebuild_indexes appends the new indexes after the old
+        // (stale) payload end and never truncates, so the file never shrinks.
+        self.cached_payload_end = cursor;
+        self.header.footer_offset = cursor;
 
         self.toc.segments.clear();
         self.toc.indexes.lex_segments.clear();
@@ -3074,6 +3096,18 @@ impl Memvid {
         }
 
         self.rebuild_indexes(&[], &[])?;
+
+        // rebuild_indexes does not rewrite the sketch track, so its manifest would
+        // still point past the truncated end of the file. re-persist it and then
+        // finalize the same way commit does so the header is current.
+        if !self.sketch_track.is_empty() {
+            self.persist_sketch_track()?;
+        }
+        self.rewrite_toc_footer()?;
+        self.header.toc_checksum = self.toc.toc_checksum;
+        self.wal.record_checkpoint(&mut self.header)?;
+        self.header.toc_checksum = self.toc.toc_checksum;
+        crate::persist_header(&mut self.file, &self.header)?;
         self.file.sync_all()?;
         Ok(())
     }
