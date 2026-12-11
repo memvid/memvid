@@ -195,7 +195,7 @@ impl Memvid {
             lex_index: None,
             #[cfg(feature = "lex")]
             lex_storage,
-            vec_enabled: cfg!(feature = "vec"), // Enable by default if feature is enabled
+            vec_enabled: cfg!(feature = "vec_index"), // Enable by default if feature is enabled
             vec_compression: VectorCompression::None,
             vec_model: None,
             vec_index: None,
@@ -246,7 +246,7 @@ impl Memvid {
             });
         }
 
-        #[cfg(feature = "vec")]
+        #[cfg(feature = "vec_index")]
         if memvid.vec_enabled && memvid.toc.indexes.vec.is_none() {
             memvid.toc.indexes.vec = Some(crate::types::VecIndexManifest {
                 vector_count: 0,

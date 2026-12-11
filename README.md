@@ -148,6 +148,7 @@ memvid-core = "2.0"
 | `lex`               | Full-text search with BM25 ranking (Tantivy)                     |
 | `pdf_extract`       | Pure Rust PDF text extraction                                    |
 | `vec`               | Vector similarity search (HNSW + local text embeddings via ONNX) |
+| `vec_index`         | Vector similarity search (HNSW, no ONNX; bring your own vectors) |
 | `clip`              | CLIP visual embeddings for image search                          |
 | `whisper`           | Audio transcription with Whisper                                 |
 | `api_embed`         | Cloud API embeddings (OpenAI)                                    |

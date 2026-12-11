@@ -1148,7 +1148,7 @@ mod tests {
                 "lex index should be enabled by default"
             );
 
-            #[cfg(feature = "vec")]
+            #[cfg(feature = "vec_index")]
             assert!(
                 stats2.has_vec_index,
                 "vec index should be enabled by default"

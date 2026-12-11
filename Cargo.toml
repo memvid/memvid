@@ -106,7 +106,10 @@ extractous = ["dep:extractous"]
 pdf_extract = ["dep:pdf-extract"]
 # High-accuracy PDF extraction with perfect word spacing (recommended for 2025+)
 pdf_oxide = ["dep:pdf_oxide"]
-vec = ["dep:ort", "dep:hnsw", "dep:ndarray", "dep:tokenizers", "dep:space", "dep:rand", "dep:rand_pcg"]
+# HNSW vector index and vector search only - no ONNX Runtime or local models (bring your own embeddings, e.g. api_embed)
+vec_index = ["dep:hnsw", "dep:space", "dep:rand", "dep:rand_pcg"]
+# vec_index plus local text embeddings (ONNX Runtime + tokenizers)
+vec = ["vec_index", "dep:ort", "dep:ndarray", "dep:tokenizers"]
 clip = ["vec", "dep:image", "dep:ndarray", "dep:rayon", "dep:tokenizers"]
 mmap = []
 pdfium = ["dep:pdfium-render"]

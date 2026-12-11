@@ -3,11 +3,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{MemvidError, Result, types::FrameId};
 
-#[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+#[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
 use hnsw::{Hnsw, Params, Searcher};
-#[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+#[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
 use rand_pcg::Pcg64;
-#[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+#[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
 use space::Metric;
 
 fn vec_config() -> impl bincode::config::Config {
@@ -19,12 +19,12 @@ fn vec_config() -> impl bincode::config::Config {
 #[allow(clippy::cast_possible_truncation)]
 const VEC_DECODE_LIMIT: usize = crate::MAX_INDEX_BYTES as usize;
 
-#[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+#[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
 const HNSW_THRESHOLD: usize = 1000;
 /// Fixed-point scaling factor for HNSW distances.
 /// Necessary because `space::Metric` requires `Unit: Unsigned`, but we use f32 L2 distances.
 /// 100,000.0 gives 1e-5 precision and max distance ~42,000 (enough for high-dim embeddings).
-#[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+#[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
 const HNSW_DISTANCE_SCALE: f32 = 100_000.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,7 +55,7 @@ impl VecIndexBuilder {
     }
 
     pub fn finish(self) -> Result<VecIndexArtifact> {
-        #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+        #[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
         if self.documents.len() >= HNSW_THRESHOLD {
             return self.finish_hnsw();
         }
@@ -83,7 +83,7 @@ impl VecIndexBuilder {
         })
     }
 
-    #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+    #[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
     #[allow(clippy::cast_possible_truncation)]
     fn finish_hnsw(self) -> Result<VecIndexArtifact> {
         let count = self.documents.len() as u64;
@@ -131,7 +131,7 @@ pub enum VecIndex {
         documents: Vec<VecDocument>,
     },
     Compressed(crate::vec_pq::QuantizedVecIndex),
-    #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+    #[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
     Hnsw(HnswVecIndex),
 }
 
@@ -186,7 +186,7 @@ impl VecIndex {
             }
         }
 
-        #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+        #[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
         {
             match bincode::serde::decode_from_slice::<HnswVecIndex, _>(
                 bytes,
@@ -254,7 +254,7 @@ impl VecIndex {
                 hits
             }
             VecIndex::Compressed(quantized) => quantized.search(query, limit),
-            #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+            #[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
             VecIndex::Hnsw(index) => index.search(query, limit),
         }
     }
@@ -271,7 +271,7 @@ impl VecIndex {
                 // Compressed vectors don't have direct f32 access
                 Box::new(std::iter::empty())
             }
-            #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+            #[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
             VecIndex::Hnsw(_) => {
                 // HNSW graph doesn't easily iterate all embeddings
                 Box::new(std::iter::empty())
@@ -290,7 +290,7 @@ impl VecIndex {
                 // Compressed vectors don't have direct f32 access
                 None
             }
-            #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+            #[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
             VecIndex::Hnsw(_) => {
                 // HNSW storage is internal, would need traversal to find exact embedding
                 // For now, return None as we do for Compressed
@@ -307,7 +307,7 @@ impl VecIndex {
             VecIndex::Compressed(_quantized) => {
                 // Compressed indices are immutable
             }
-            #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+            #[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
             VecIndex::Hnsw(_) => {
                 // HNSW indices are immutable in this implementation
             }
@@ -325,11 +325,11 @@ fn l2_distance(a: &[f32], b: &[f32]) -> f32 {
     crate::simd::l2_distance_simd(a, b)
 }
 
-#[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+#[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Euclidean;
 
-#[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+#[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
 impl Metric<Vec<f32>> for Euclidean {
     type Unit = u32;
     fn distance(&self, a: &Vec<f32>, b: &Vec<f32>) -> u32 {
@@ -339,7 +339,7 @@ impl Metric<Vec<f32>> for Euclidean {
     }
 }
 
-#[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+#[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
 #[derive(Clone, Serialize, Deserialize)]
 #[allow(clippy::unsafe_derive_deserialize)]
 pub struct HnswVecIndex {
@@ -348,7 +348,7 @@ pub struct HnswVecIndex {
     dimension: u32,
 }
 
-#[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+#[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
 impl std::fmt::Debug for HnswVecIndex {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HnswVecIndex")
@@ -358,7 +358,7 @@ impl std::fmt::Debug for HnswVecIndex {
     }
 }
 
-#[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+#[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
 impl HnswVecIndex {
     #[allow(clippy::cast_possible_truncation)]
     pub fn build(documents: &[VecDocument]) -> Result<Self> {
@@ -460,7 +460,7 @@ mod tests {
 
     /// Test that HNSW is used for indices with >1000 vectors (HNSW_THRESHOLD)
     #[test]
-    #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+    #[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
     fn hnsw_threshold_triggers_hnsw_index() {
         use super::HNSW_THRESHOLD;
 
@@ -486,7 +486,7 @@ mod tests {
 
     /// Test that brute force is used for indices below threshold
     #[test]
-    #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+    #[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
     fn below_threshold_uses_brute_force() {
         use super::HNSW_THRESHOLD;
 
@@ -513,7 +513,7 @@ mod tests {
 
     /// Test HNSW search returns correct nearest neighbors
     #[test]
-    #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+    #[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
     fn hnsw_search_finds_nearest_neighbors() {
         use super::HNSW_THRESHOLD;
 
@@ -546,7 +546,7 @@ mod tests {
 
     /// Test HNSW serialization/deserialization roundtrip
     #[test]
-    #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+    #[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
     fn hnsw_serialization_roundtrip() {
         use super::HNSW_THRESHOLD;
 
@@ -583,7 +583,7 @@ mod tests {
 
     /// Test HNSW with larger dataset to verify approximate search quality
     #[test]
-    #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+    #[cfg(any(feature = "vec_index", feature = "hnsw_bench"))]
     fn hnsw_recall_quality() {
         use super::HNSW_THRESHOLD;
 
