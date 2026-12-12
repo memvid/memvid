@@ -272,10 +272,14 @@ impl VecIndex {
                 Box::new(std::iter::empty())
             }
             #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
-            VecIndex::Hnsw(_) => {
-                // HNSW graph doesn't easily iterate all embeddings
-                Box::new(std::iter::empty())
-            }
+            VecIndex::Hnsw(index) => Box::new(
+                // The graph keeps every inserted vector, in the same order as `ids`.
+                index
+                    .ids
+                    .iter()
+                    .enumerate()
+                    .map(|(item, &frame_id)| (frame_id, index.graph.feature(item).as_slice())),
+            ),
         }
     }
 
@@ -291,11 +295,11 @@ impl VecIndex {
                 None
             }
             #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
-            VecIndex::Hnsw(_) => {
-                // HNSW storage is internal, would need traversal to find exact embedding
-                // For now, return None as we do for Compressed
-                None
-            }
+            VecIndex::Hnsw(index) => index
+                .ids
+                .iter()
+                .position(|&id| id == frame_id)
+                .map(|item| index.graph.feature(item).as_slice()),
         }
     }
 
@@ -579,6 +583,44 @@ mod tests {
             assert_eq!(h1.frame_id, h2.frame_id);
             assert!((h1.distance - h2.distance).abs() < 1e-6);
         }
+    }
+
+    /// Test that an HNSW index returns the vectors it stores, so it can be rebuilt
+    #[test]
+    #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+    fn hnsw_entries_return_stored_vectors() {
+        use super::HNSW_THRESHOLD;
+
+        let dim = 16;
+        let documents: Vec<VecDocument> = (0..HNSW_THRESHOLD)
+            .map(|i| VecDocument {
+                frame_id: (i * 3) as FrameId,
+                embedding: (0..dim)
+                    .map(|j| ((i * 31 + j * 17) % 997) as f32 / 997.0)
+                    .collect(),
+            })
+            .collect();
+
+        let mut builder = VecIndexBuilder::new();
+        for doc in &documents {
+            builder.add_document(doc.frame_id, doc.embedding.clone());
+        }
+        let artifact = builder.finish().expect("finish");
+        let index = VecIndex::decode(&artifact.bytes).expect("decode");
+        assert!(matches!(index, VecIndex::Hnsw(_)));
+
+        let entries: Vec<(FrameId, &[f32])> = index.entries().collect();
+        assert_eq!(entries.len(), documents.len());
+        for (doc, (frame_id, embedding)) in documents.iter().zip(entries) {
+            assert_eq!(frame_id, doc.frame_id);
+            assert_eq!(embedding, doc.embedding.as_slice());
+        }
+
+        assert_eq!(
+            index.embedding_for(documents[42].frame_id),
+            Some(documents[42].embedding.as_slice())
+        );
+        assert_eq!(index.embedding_for(1), None);
     }
 
     /// Test HNSW with larger dataset to verify approximate search quality
