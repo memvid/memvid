@@ -50,9 +50,9 @@ impl Memvid {
         }
         let mut builder = VecIndexBuilder::new();
         if let Some(index) = self.vec_index.as_ref() {
-            for (frame_id, embedding) in index.entries() {
+            for (frame_id, embedding) in index.rebuild_entries()? {
                 if self.frame_is_active(frame_id) {
-                    builder.add_document(frame_id, embedding.to_vec());
+                    builder.add_document(frame_id, embedding);
                 }
             }
         }
@@ -250,9 +250,9 @@ impl Memvid {
 
             match VecIndex::decode_with_compression(&bytes, compression_hint) {
                 Ok(segment_index) => {
-                    for (frame_id, embedding) in segment_index.entries() {
+                    for (frame_id, embedding) in segment_index.rebuild_entries()? {
                         if self.frame_is_active(frame_id) {
-                            builder.add_document(frame_id, embedding.to_vec());
+                            builder.add_document(frame_id, embedding);
                         }
                     }
                 }

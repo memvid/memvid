@@ -272,11 +272,29 @@ impl VecIndex {
                 Box::new(std::iter::empty())
             }
             #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
-            VecIndex::Hnsw(_) => {
-                // HNSW graph doesn't easily iterate all embeddings
-                Box::new(std::iter::empty())
-            }
+            VecIndex::Hnsw(index) => Box::new(
+                // The graph keeps every inserted vector, in the same order as `ids`.
+                index
+                    .ids
+                    .iter()
+                    .enumerate()
+                    .map(|(item, &frame_id)| (frame_id, index.graph.feature(item).as_slice())),
+            ),
         }
+    }
+
+    /// Every stored vector, for rebuilding the index.
+    ///
+    /// Unlike [`Self::entries`], this includes PQ-compressed vectors,
+    /// reconstructed from their codes, so a rebuild keeps them.
+    pub(crate) fn rebuild_entries(&self) -> Result<Vec<(FrameId, Vec<f32>)>> {
+        if let VecIndex::Compressed(quantized) = self {
+            return quantized.reconstruct();
+        }
+        Ok(self
+            .entries()
+            .map(|(frame_id, embedding)| (frame_id, embedding.to_vec()))
+            .collect())
     }
 
     #[must_use]
@@ -291,11 +309,11 @@ impl VecIndex {
                 None
             }
             #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
-            VecIndex::Hnsw(_) => {
-                // HNSW storage is internal, would need traversal to find exact embedding
-                // For now, return None as we do for Compressed
-                None
-            }
+            VecIndex::Hnsw(index) => index
+                .ids
+                .iter()
+                .position(|&id| id == frame_id)
+                .map(|item| index.graph.feature(item).as_slice()),
         }
     }
 
@@ -484,6 +502,52 @@ mod tests {
         );
     }
 
+    /// Test that a PQ-compressed index can be rebuilt without losing vectors
+    #[test]
+    fn compressed_rebuild_entries_keep_every_vector() {
+        use crate::vec_pq::QuantizedVecIndexBuilder;
+
+        let dim = 384;
+        let vectors: Vec<Vec<f32>> = (0..8)
+            .map(|i| (0..dim).map(|j| ((i * 7 + j * 3) % 11) as f32).collect())
+            .collect();
+        let mut builder = QuantizedVecIndexBuilder::new();
+        builder
+            .train_quantizer(&vectors, dim as u32)
+            .expect("train quantizer");
+        for (i, vector) in vectors.iter().enumerate() {
+            builder
+                .add_document(i as FrameId + 10, vector.clone())
+                .expect("add document");
+        }
+        let artifact = builder.finish().expect("finish");
+        let index = VecIndex::decode(&artifact.bytes).expect("decode");
+        assert!(matches!(index, VecIndex::Compressed(_)));
+
+        let entries = index.rebuild_entries().expect("rebuild entries");
+        let frame_ids: Vec<FrameId> = entries.iter().map(|(frame_id, _)| *frame_id).collect();
+        assert_eq!(frame_ids, (10..18).collect::<Vec<FrameId>>());
+
+        // The reconstructions are what the compressed search measures, so an
+        // index rebuilt from them gives the same distances.
+        let mut rebuilt = VecIndexBuilder::new();
+        for (frame_id, embedding) in entries {
+            rebuilt.add_document(frame_id, embedding);
+        }
+        let rebuilt = VecIndex::decode(&rebuilt.finish().expect("finish").bytes).expect("decode");
+        for query in &vectors {
+            let mut expected = index.search(query, vectors.len());
+            let mut actual = rebuilt.search(query, vectors.len());
+            expected.sort_by_key(|hit| hit.frame_id);
+            actual.sort_by_key(|hit| hit.frame_id);
+            assert_eq!(expected.len(), actual.len());
+            for (e, a) in expected.iter().zip(&actual) {
+                assert_eq!(e.frame_id, a.frame_id);
+                assert!((e.distance - a.distance).abs() < 1e-3);
+            }
+        }
+    }
+
     /// Test that brute force is used for indices below threshold
     #[test]
     #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
@@ -579,6 +643,44 @@ mod tests {
             assert_eq!(h1.frame_id, h2.frame_id);
             assert!((h1.distance - h2.distance).abs() < 1e-6);
         }
+    }
+
+    /// Test that an HNSW index returns the vectors it stores, so it can be rebuilt
+    #[test]
+    #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+    fn hnsw_entries_return_stored_vectors() {
+        use super::HNSW_THRESHOLD;
+
+        let dim = 16;
+        let documents: Vec<VecDocument> = (0..HNSW_THRESHOLD)
+            .map(|i| VecDocument {
+                frame_id: (i * 3) as FrameId,
+                embedding: (0..dim)
+                    .map(|j| ((i * 31 + j * 17) % 997) as f32 / 997.0)
+                    .collect(),
+            })
+            .collect();
+
+        let mut builder = VecIndexBuilder::new();
+        for doc in &documents {
+            builder.add_document(doc.frame_id, doc.embedding.clone());
+        }
+        let artifact = builder.finish().expect("finish");
+        let index = VecIndex::decode(&artifact.bytes).expect("decode");
+        assert!(matches!(index, VecIndex::Hnsw(_)));
+
+        let entries: Vec<(FrameId, &[f32])> = index.entries().collect();
+        assert_eq!(entries.len(), documents.len());
+        for (doc, (frame_id, embedding)) in documents.iter().zip(entries) {
+            assert_eq!(frame_id, doc.frame_id);
+            assert_eq!(embedding, doc.embedding.as_slice());
+        }
+
+        assert_eq!(
+            index.embedding_for(documents[42].frame_id),
+            Some(documents[42].embedding.as_slice())
+        );
+        assert_eq!(index.embedding_for(1), None);
     }
 
     /// Test HNSW with larger dataset to verify approximate search quality
