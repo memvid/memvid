@@ -283,6 +283,20 @@ impl VecIndex {
         }
     }
 
+    /// Every stored vector, for rebuilding the index.
+    ///
+    /// Unlike [`Self::entries`], this includes PQ-compressed vectors,
+    /// reconstructed from their codes, so a rebuild keeps them.
+    pub(crate) fn rebuild_entries(&self) -> Result<Vec<(FrameId, Vec<f32>)>> {
+        if let VecIndex::Compressed(quantized) = self {
+            return quantized.reconstruct();
+        }
+        Ok(self
+            .entries()
+            .map(|(frame_id, embedding)| (frame_id, embedding.to_vec()))
+            .collect())
+    }
+
     #[must_use]
     pub fn embedding_for(&self, frame_id: FrameId) -> Option<&[f32]> {
         match self {
@@ -486,6 +500,52 @@ mod tests {
             "Expected HNSW index for {} vectors",
             HNSW_THRESHOLD
         );
+    }
+
+    /// Test that a PQ-compressed index can be rebuilt without losing vectors
+    #[test]
+    fn compressed_rebuild_entries_keep_every_vector() {
+        use crate::vec_pq::QuantizedVecIndexBuilder;
+
+        let dim = 384;
+        let vectors: Vec<Vec<f32>> = (0..8)
+            .map(|i| (0..dim).map(|j| ((i * 7 + j * 3) % 11) as f32).collect())
+            .collect();
+        let mut builder = QuantizedVecIndexBuilder::new();
+        builder
+            .train_quantizer(&vectors, dim as u32)
+            .expect("train quantizer");
+        for (i, vector) in vectors.iter().enumerate() {
+            builder
+                .add_document(i as FrameId + 10, vector.clone())
+                .expect("add document");
+        }
+        let artifact = builder.finish().expect("finish");
+        let index = VecIndex::decode(&artifact.bytes).expect("decode");
+        assert!(matches!(index, VecIndex::Compressed(_)));
+
+        let entries = index.rebuild_entries().expect("rebuild entries");
+        let frame_ids: Vec<FrameId> = entries.iter().map(|(frame_id, _)| *frame_id).collect();
+        assert_eq!(frame_ids, (10..18).collect::<Vec<FrameId>>());
+
+        // The reconstructions are what the compressed search measures, so an
+        // index rebuilt from them gives the same distances.
+        let mut rebuilt = VecIndexBuilder::new();
+        for (frame_id, embedding) in entries {
+            rebuilt.add_document(frame_id, embedding);
+        }
+        let rebuilt = VecIndex::decode(&rebuilt.finish().expect("finish").bytes).expect("decode");
+        for query in &vectors {
+            let mut expected = index.search(query, vectors.len());
+            let mut actual = rebuilt.search(query, vectors.len());
+            expected.sort_by_key(|hit| hit.frame_id);
+            actual.sort_by_key(|hit| hit.frame_id);
+            assert_eq!(expected.len(), actual.len());
+            for (e, a) in expected.iter().zip(&actual) {
+                assert_eq!(e.frame_id, a.frame_id);
+                assert!((e.distance - a.distance).abs() < 1e-3);
+            }
+        }
     }
 
     /// Test that brute force is used for indices below threshold

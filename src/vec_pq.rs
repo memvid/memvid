@@ -385,6 +385,18 @@ impl QuantizedVecIndex {
         self.documents.retain(|doc| doc.frame_id != frame_id);
     }
 
+    /// Reconstruct every stored vector from its PQ codes.
+    ///
+    /// The original vectors are not kept. These reconstructions are the values
+    /// `search` measures distance to, so an index rebuilt from them ranks these
+    /// frames the same way.
+    pub(crate) fn reconstruct(&self) -> Result<Vec<(FrameId, Vec<f32>)>> {
+        self.documents
+            .iter()
+            .map(|doc| Ok((doc.frame_id, self.quantizer.decode(&doc.codes)?)))
+            .collect()
+    }
+
     /// Get compression statistics
     #[must_use]
     pub fn compression_stats(&self) -> CompressionStats {
