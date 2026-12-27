@@ -3,6 +3,7 @@
 //! This module extracts text boxes and line segments from PDFs,
 //! providing the raw layout data needed for table detection.
 
+#[cfg(feature = "pdf")]
 use crate::error::{MemvidError, Result};
 
 /// A text box with position information from a PDF.
@@ -302,7 +303,7 @@ fn extract_lines_from_path(
 /// This provides basic text extraction with whitespace-based column detection.
 /// While not as accurate as pdfium's native text positioning, it can still
 /// detect tables with consistent column alignment.
-#[cfg(not(feature = "pdfium"))]
+#[cfg(all(feature = "pdf", not(feature = "pdfium")))]
 pub fn extract_pdf_layout(bytes: &[u8], max_pages: usize) -> Result<Vec<PageLayout>> {
     use lopdf::Document;
 
@@ -369,7 +370,7 @@ pub fn extract_pdf_layout(bytes: &[u8], max_pages: usize) -> Result<Vec<PageLayo
 ///
 /// This uses multiple spaces (2+) as column delimiters, which is common
 /// in PDF text extraction output for tabular data.
-#[cfg(not(feature = "pdfium"))]
+#[cfg(all(feature = "pdf", not(feature = "pdfium")))]
 fn parse_line_into_columns(
     line: &str,
     line_idx: usize,
@@ -449,7 +450,7 @@ fn parse_line_into_columns(
 }
 
 /// Get page dimensions from a lopdf document.
-#[cfg(not(feature = "pdfium"))]
+#[cfg(all(feature = "pdf", not(feature = "pdfium")))]
 fn get_page_dimensions(document: &lopdf::Document, page_idx: usize) -> Option<(f32, f32)> {
     let pages = document.get_pages();
     let page_id = *pages.get(&u32::try_from(page_idx + 1).unwrap_or(0))?;

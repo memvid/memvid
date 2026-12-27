@@ -1,24 +1,39 @@
 //! Document reader traits and registry for unified format ingestion.
 
+#[cfg(feature = "office")]
 mod docx;
 mod passthrough;
+#[cfg(feature = "pdf")]
 mod pdf;
+#[cfg(feature = "office")]
 mod pptx;
+#[cfg(feature = "office")]
 mod xls;
+#[cfg(feature = "office")]
 mod xlsx;
+#[cfg(feature = "office")]
 pub mod xlsx_chunker;
+#[cfg(feature = "office")]
 pub mod xlsx_ooxml;
+#[cfg(feature = "office")]
 pub mod xlsx_table_detect;
 
 use serde_json::Value;
 
+#[cfg(feature = "office")]
 pub use docx::DocxReader;
 pub use passthrough::PassthroughReader;
+#[cfg(feature = "pdf")]
 pub use pdf::PdfReader;
+#[cfg(feature = "office")]
 pub use pptx::PptxReader;
+#[cfg(feature = "office")]
 pub use xls::XlsReader;
+#[cfg(feature = "office")]
 pub use xlsx::{XlsxReader, XlsxStructuredDiagnostics, XlsxStructuredResult};
+#[cfg(feature = "office")]
 pub use xlsx_chunker::XlsxChunkingOptions;
+#[cfg(feature = "office")]
 pub use xlsx_table_detect::DetectedTable;
 
 use crate::{ExtractedDocument, Result};
@@ -209,11 +224,15 @@ impl ReaderRegistry {
 impl Default for ReaderRegistry {
     fn default() -> Self {
         let mut registry = Self::new();
+        #[cfg(feature = "pdf")]
         registry.register(PdfReader);
-        registry.register(DocxReader);
-        registry.register(XlsxReader);
-        registry.register(XlsReader);
-        registry.register(PptxReader);
+        #[cfg(feature = "office")]
+        {
+            registry.register(DocxReader);
+            registry.register(XlsxReader);
+            registry.register(XlsReader);
+            registry.register(PptxReader);
+        }
         registry.register(PassthroughReader);
         registry
     }

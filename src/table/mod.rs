@@ -49,13 +49,17 @@
 
 mod layout;
 mod multi_page;
+#[cfg(feature = "pdf")]
 mod pdf_extractor;
 mod storage;
 mod types;
 
 // Re-export public types
-pub use layout::{LineSegment, PageLayout, TextBox, cluster_values, extract_pdf_layout};
+#[cfg(feature = "pdf")]
+pub use layout::extract_pdf_layout;
+pub use layout::{LineSegment, PageLayout, TextBox, cluster_values};
 pub use multi_page::{find_continuation_candidates, merge_multi_page_tables};
+#[cfg(feature = "pdf")]
 pub use pdf_extractor::extract_tables_from_pdf;
 pub use storage::{
     TABLE_META_KIND, TABLE_ROW_KIND, TABLE_TRACK, export_to_csv, export_to_json, get_table,
@@ -85,23 +89,18 @@ pub fn extract_tables(
     filename: &str,
     options: &TableExtractionOptions,
 ) -> Result<TableExtractionResult> {
-    let lower = filename.to_lowercase();
-
-    if lower.ends_with(".pdf") || is_pdf_magic(bytes) {
-        extract_tables_from_pdf(bytes, filename, options)
-    } else if lower.ends_with(".xlsx") || lower.ends_with(".xls") {
-        Ok(TableExtractionResult::empty())
-    } else if lower.ends_with(".docx") || lower.ends_with(".doc") {
-        Ok(TableExtractionResult::empty())
-    } else if lower.ends_with(".html") || lower.ends_with(".htm") {
-        Ok(TableExtractionResult::empty())
-    } else {
-        // Unknown format
-        Ok(TableExtractionResult::empty())
+    #[cfg(feature = "pdf")]
+    if filename.to_lowercase().ends_with(".pdf") || is_pdf_magic(bytes) {
+        return extract_tables_from_pdf(bytes, filename, options);
     }
+    #[cfg(not(feature = "pdf"))]
+    let _ = (bytes, filename, options);
+
+    Ok(TableExtractionResult::empty())
 }
 
 /// Check if bytes start with PDF magic number.
+#[cfg(feature = "pdf")]
 fn is_pdf_magic(bytes: &[u8]) -> bool {
     // PDF magic: %PDF (after optional BOM/whitespace)
     let trimmed = bytes
@@ -118,6 +117,7 @@ fn is_pdf_magic(bytes: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "pdf")]
     #[test]
     fn test_pdf_magic_detection() {
         assert!(is_pdf_magic(b"%PDF-1.4"));

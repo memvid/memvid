@@ -232,7 +232,7 @@ fn infer_document_format(
     uri: Option<&str>,
 ) -> Option<DocumentFormat> {
     // Check PDF magic bytes first
-    if detect_pdf_magic(magic) {
+    if cfg!(feature = "pdf") && detect_pdf_magic(magic) {
         return Some(DocumentFormat::Pdf);
     }
 
@@ -251,17 +251,22 @@ fn infer_document_format(
     if let Some(mime_str) = mime {
         let mime_lower = mime_str.trim().to_ascii_lowercase();
         let format = match mime_lower.as_str() {
+            #[cfg(feature = "pdf")]
             "application/pdf" => Some(DocumentFormat::Pdf),
             "text/plain" => Some(DocumentFormat::PlainText),
             "text/markdown" => Some(DocumentFormat::Markdown),
             "text/html" | "application/xhtml+xml" => Some(DocumentFormat::Html),
+            #[cfg(feature = "office")]
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => {
                 Some(DocumentFormat::Docx)
             }
+            #[cfg(feature = "office")]
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => {
                 Some(DocumentFormat::Xlsx)
             }
+            #[cfg(feature = "office")]
             "application/vnd.ms-excel" => Some(DocumentFormat::Xls),
+            #[cfg(feature = "office")]
             "application/vnd.openxmlformats-officedocument.presentationml.presentation" => {
                 Some(DocumentFormat::Pptx)
             }
@@ -283,10 +288,15 @@ fn infer_format_from_extension(uri: Option<&str>) -> Option<DocumentFormat> {
     let path = std::path::Path::new(uri);
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
+        #[cfg(feature = "pdf")]
         "pdf" => Some(DocumentFormat::Pdf),
+        #[cfg(feature = "office")]
         "docx" => Some(DocumentFormat::Docx),
+        #[cfg(feature = "office")]
         "xlsx" => Some(DocumentFormat::Xlsx),
+        #[cfg(feature = "office")]
         "xls" => Some(DocumentFormat::Xls),
+        #[cfg(feature = "office")]
         "pptx" => Some(DocumentFormat::Pptx),
         "txt" | "text" | "log" | "cfg" | "ini" | "json" | "yaml" | "yml" | "toml" | "csv"
         | "tsv" | "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "c" | "h" | "cpp" | "hpp" | "go"
@@ -4175,5 +4185,38 @@ pub(crate) fn merge_unique(target: &mut Vec<String>, additions: Vec<String>) {
         if seen.insert(candidate.clone()) {
             target.push(candidate);
         }
+    }
+}
+
+#[cfg(test)]
+mod reader_feature_tests {
+    use super::{DocumentFormat, infer_document_format};
+
+    #[test]
+    fn document_inference_respects_compiled_readers() {
+        let pdf = cfg!(feature = "pdf").then_some(DocumentFormat::Pdf);
+        let sheet = cfg!(feature = "office").then_some(DocumentFormat::Xlsx);
+        assert_eq!(infer_document_format(None, Some(b"%PDF-1.7"), None), pdf);
+        assert_eq!(
+            infer_document_format(Some("application/pdf"), None, None),
+            pdf
+        );
+        assert_eq!(infer_document_format(None, None, Some("report.PDF")), pdf);
+        assert_eq!(
+            infer_document_format(None, Some(b"PK\x03\x04"), Some("sheet.xlsx")),
+            sheet
+        );
+        assert_eq!(
+            infer_document_format(
+                Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+                None,
+                None,
+            ),
+            sheet
+        );
+        assert_eq!(
+            infer_document_format(None, None, Some("notes.md")),
+            Some(DocumentFormat::Markdown)
+        );
     }
 }

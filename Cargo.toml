@@ -36,16 +36,16 @@ regex = "1.11.1"
 time = { version = "0.3.36", features = ["formatting", "parsing"] }
 chrono = { version = "0.4.42", features = ["serde"] }
 interim = { version = "0.2.1", optional = true }
-lopdf = "0.39"
+lopdf = { version = "0.39", optional = true }
 # Pure Rust PDF text extraction - used as primary extractor when extractous is disabled
 pdf-extract = { version = "0.10", optional = true }
 # High-accuracy PDF text extraction with perfect word spacing (2025)
 pdf_oxide = { version = "0.3", optional = true }
 unicode-normalization = "0.1"
 unicode-segmentation = "1.11"
-zip = { version = "7.1", default-features = false, features = ["deflate"] }
-quick-xml = "0.31"
-calamine = "0.22"
+zip = { version = "7.1", optional = true, default-features = false, features = ["deflate"] }
+quick-xml = { version = "0.31", optional = true }
+calamine = { version = "0.22", optional = true }
 pdfium-render = { version = "0.8.28", optional = true }
 tempfile = "3.10.1"
 num_cpus = { version = "1.17", optional = true }
@@ -97,19 +97,21 @@ reqwest = { version = "0.12", optional = true, default-features = false, feature
 libc = "0.2"
 
 [features]
-default = ["lex", "pdf_extract", "simd"]
+default = ["lex", "pdf_extract", "office", "simd"]
+pdf = ["dep:lopdf"]
+office = ["dep:calamine", "dep:quick-xml", "dep:zip"]
 # pdf_oxide disabled - cff-parser panics on ligature fonts (uniFB01/uniFB02)
 # symspell_cleanup - enables robust PDF text repair (requires `make download-models` for dictionaries)
 lex = ["dep:tantivy"]
-extractous = ["dep:extractous"]
+extractous = ["pdf", "dep:extractous"]
 # Pure Rust PDF extraction - faster than lopdf for text extraction, cross-platform
-pdf_extract = ["dep:pdf-extract"]
+pdf_extract = ["pdf", "dep:pdf-extract"]
 # High-accuracy PDF extraction with perfect word spacing (recommended for 2025+)
-pdf_oxide = ["dep:pdf_oxide"]
+pdf_oxide = ["pdf", "dep:pdf_oxide"]
 vec = ["dep:ort", "dep:hnsw", "dep:ndarray", "dep:tokenizers", "dep:space", "dep:rand", "dep:rand_pcg"]
-clip = ["vec", "dep:image", "dep:ndarray", "dep:rayon", "dep:tokenizers"]
+clip = ["pdf", "vec", "dep:image", "dep:ndarray", "dep:rayon", "dep:tokenizers"]
 mmap = []
-pdfium = ["dep:pdfium-render"]
+pdfium = ["pdf", "dep:pdfium-render"]
 temporal_track = []
 temporal_enrich = ["dep:interim"]
 parallel_segments = ["dep:num_cpus", "dep:crossbeam-channel"]

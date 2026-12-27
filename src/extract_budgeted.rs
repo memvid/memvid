@@ -6,14 +6,17 @@
 
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "pdf")]
 use lopdf::Document as LopdfDocument;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{MemvidError, Result};
+#[cfg(feature = "pdf")]
+use crate::error::MemvidError;
+use crate::error::Result;
 // Use SymSpell-based cleanup when feature is enabled, otherwise fall back to heuristic
-#[cfg(feature = "symspell_cleanup")]
+#[cfg(all(feature = "pdf", feature = "symspell_cleanup"))]
 use crate::symspell_cleanup::fix_pdf_text as fix_pdf_spacing;
-#[cfg(not(feature = "symspell_cleanup"))]
+#[cfg(all(feature = "pdf", not(feature = "symspell_cleanup")))]
 use crate::text::fix_pdf_spacing;
 
 /// Default extraction time budget in milliseconds.
@@ -99,6 +102,7 @@ impl BudgetedExtractionResult {
 /// 1. Try extractous first (best quality, handles all fonts including ligatures)
 /// 2. Try pdf-extract (fast, but panics on some fonts with ligatures)
 /// 3. Fall back to lopdf per-page (basic extraction, poor word spacing)
+#[cfg(feature = "pdf")]
 pub fn extract_pdf_budgeted(
     bytes: &[u8],
     budget: ExtractionBudget,
@@ -205,6 +209,7 @@ pub fn extract_pdf_budgeted(
 }
 
 /// Truncate text at a word/sentence boundary
+#[cfg(any(feature = "extractous", feature = "pdf_extract"))]
 fn truncate_at_boundary(text: &str, max_chars: usize) -> String {
     if text.len() <= max_chars {
         return text.to_string();
@@ -219,6 +224,7 @@ fn truncate_at_boundary(text: &str, max_chars: usize) -> String {
 }
 
 /// lopdf-based per-page extraction (slower but works as fallback)
+#[cfg(feature = "pdf")]
 fn extract_pdf_budgeted_lopdf(
     bytes: &[u8],
     budget: ExtractionBudget,
@@ -365,6 +371,7 @@ pub fn extract_text_budgeted(
 }
 
 /// Check if MIME type is an Office Open XML format (xlsx, docx, pptx).
+#[cfg(feature = "office")]
 fn is_ooxml_mime(mime: Option<&str>) -> bool {
     let Some(m) = mime else { return false };
     let m = m.to_lowercase();
@@ -377,6 +384,7 @@ fn is_ooxml_mime(mime: Option<&str>) -> bool {
 }
 
 /// Extract OOXML and legacy Office documents using the reader registry.
+#[cfg(feature = "office")]
 fn extract_ooxml_budgeted(
     bytes: &[u8],
     mime: Option<&str>,
@@ -454,15 +462,19 @@ pub fn extract_with_budget(
     uri: Option<&str>,
     budget: ExtractionBudget,
 ) -> Result<BudgetedExtractionResult> {
-    // Check if PDF
-    let is_pdf = mime.is_some_and(|m| m.contains("pdf")) || is_pdf_magic(bytes);
+    #[cfg(feature = "pdf")]
+    if mime.is_some_and(|m| m.contains("pdf")) || is_pdf_magic(bytes) {
+        return extract_pdf_budgeted(bytes, budget);
+    }
 
-    if is_pdf {
-        extract_pdf_budgeted(bytes, budget)
-    } else if is_ooxml_mime(mime) || is_ooxml_by_extension(uri) || is_ooxml_by_magic(bytes, uri) {
-        // Handle Office Open XML formats (xlsx, docx, pptx) via reader registry
-        extract_ooxml_budgeted(bytes, mime, uri)
-    } else if is_binary_mime(mime) || is_binary_content(bytes) {
+    #[cfg(feature = "office")]
+    if is_ooxml_mime(mime) || is_ooxml_by_extension(uri) || is_ooxml_by_magic(bytes, uri) {
+        return extract_ooxml_budgeted(bytes, mime, uri);
+    }
+    #[cfg(not(feature = "office"))]
+    let _ = uri;
+
+    if is_binary_mime(mime) || is_binary_content(bytes) {
         // Skip extraction for binary content (video, audio, images, etc.)
         Ok(BudgetedExtractionResult {
             text: String::new(),
@@ -479,6 +491,7 @@ pub fn extract_with_budget(
 }
 
 /// Check if file extension indicates OOXML format
+#[cfg(feature = "office")]
 fn is_ooxml_by_extension(uri: Option<&str>) -> bool {
     let Some(u) = uri else { return false };
     let lower = u.to_lowercase();
@@ -491,6 +504,7 @@ fn is_ooxml_by_extension(uri: Option<&str>) -> bool {
 }
 
 /// Check if bytes start with ZIP magic and extension indicates OOXML
+#[cfg(feature = "office")]
 fn is_ooxml_by_magic(bytes: &[u8], uri: Option<&str>) -> bool {
     // ZIP magic bytes: PK\x03\x04
     if bytes.len() >= 4 && bytes.starts_with(&[0x50, 0x4B, 0x03, 0x04]) {
@@ -539,6 +553,7 @@ fn is_binary_content(bytes: &[u8]) -> bool {
 }
 
 /// Check PDF magic bytes.
+#[cfg(feature = "pdf")]
 fn is_pdf_magic(bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         return false;
@@ -560,6 +575,7 @@ fn is_pdf_magic(bytes: &[u8]) -> bool {
 }
 
 /// Finish extraction and build result.
+#[cfg(feature = "pdf")]
 fn finish_extraction(
     mut pages: Vec<(u32, String)>,
     total_pages: usize,
@@ -619,6 +635,21 @@ mod tests {
         assert_eq!(result.text.len(), 1000);
     }
 
+    #[cfg(not(feature = "pdf"))]
+    #[test]
+    fn pdf_prefix_stays_text_without_pdf_reader() {
+        let text = "%PDF-1.7\n\nA Markdown note about PDF headers.";
+        let result = extract_with_budget(
+            text.as_bytes(),
+            Some("text/markdown"),
+            Some("note.md"),
+            ExtractionBudget::default(),
+        )
+        .unwrap();
+        assert_eq!(result.text, text);
+    }
+
+    #[cfg(feature = "pdf")]
     #[test]
     fn test_pdf_magic_detection() {
         assert!(is_pdf_magic(b"%PDF-1.7"));

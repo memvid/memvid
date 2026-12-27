@@ -3,13 +3,14 @@ use std::path::Path;
 
 use crate::{Result, error::MemvidError, text::truncate_at_grapheme_boundary};
 // Use SymSpell-based cleanup when feature is enabled, otherwise fall back to heuristic
-#[cfg(feature = "symspell_cleanup")]
+#[cfg(all(feature = "pdf", feature = "symspell_cleanup"))]
 use crate::symspell_cleanup::fix_pdf_text as fix_pdf_spacing;
-#[cfg(not(feature = "symspell_cleanup"))]
+#[cfg(all(feature = "pdf", not(feature = "symspell_cleanup")))]
 use crate::text::fix_pdf_spacing;
 
 #[cfg(feature = "extractous")]
 use log::LevelFilter;
+#[cfg(feature = "pdf")]
 use lopdf::Document as LopdfDocument;
 use serde_json::{Value, json};
 
@@ -384,6 +385,7 @@ impl DocumentProcessor {
 
     pub fn extract_from_bytes(&self, bytes: &[u8]) -> Result<ExtractedDocument> {
         // Check if this is a PDF - extract text using pdf_extract (if available) or lopdf
+        #[cfg(feature = "pdf")]
         if is_probably_pdf_simple(bytes) {
             match pdf_text_extract_best(bytes) {
                 Ok(Some((text, extractor))) => {
@@ -639,14 +641,17 @@ fn cache_store(hash: blake3::Hash, document: &ExtractedDocument) {
 // Priority: pdf_oxide (best accuracy) > pdf_extract > lopdf
 // ============================================================================
 
+#[cfg(feature = "pdf")]
 #[allow(dead_code)]
 const PDF_LOPDF_MAX_BYTES: usize = 64 * 1024 * 1024; // 64 MiB hard cap
+#[cfg(feature = "pdf")]
 #[allow(dead_code)]
 const PDF_LOPDF_MAX_PAGES: usize = 4_096;
 
 /// Try multiple PDF extractors and return the best result
 /// Returns (text, `extractor_name`) or None if no text found
 /// Priority: `pdf_oxide` (2025, best accuracy) > `pdf_extract` > lopdf
+#[cfg(feature = "pdf")]
 #[allow(dead_code)]
 fn pdf_text_extract_best(bytes: &[u8]) -> Result<Option<(String, &'static str)>> {
     let mut best_text: Option<String> = None;
@@ -833,6 +838,7 @@ fn pdf_text_extract_oxide(bytes: &[u8]) -> Result<Option<String>> {
 }
 
 /// Check if bytes look like a PDF file (magic bytes check)
+#[cfg(feature = "pdf")]
 #[allow(dead_code)]
 fn is_probably_pdf_simple(bytes: &[u8]) -> bool {
     if bytes.is_empty() {
@@ -855,6 +861,7 @@ fn is_probably_pdf_simple(bytes: &[u8]) -> bool {
 }
 
 /// Extract text from a PDF using lopdf (pure Rust, no external dependencies)
+#[cfg(feature = "pdf")]
 #[allow(dead_code)]
 fn pdf_text_extract_lopdf(bytes: &[u8]) -> Result<Option<String>> {
     if bytes.len() > PDF_LOPDF_MAX_BYTES {
