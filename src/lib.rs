@@ -183,9 +183,13 @@ pub use models::{
     ModelManifest, ModelManifestEntry, ModelVerification, ModelVerificationStatus,
     ModelVerifyOptions, verify_model_dir, verify_models,
 };
+#[cfg(feature = "pdf")]
+pub use reader::PdfReader;
+#[cfg(feature = "office")]
+pub use reader::{DetectedTable, XlsxChunkingOptions, XlsxReader};
 pub use reader::{
-    DetectedTable, DocumentFormat, DocumentReader, PassthroughReader, PdfReader, ReaderDiagnostics,
-    ReaderHint, ReaderOutput, ReaderRegistry, XlsxChunkingOptions, XlsxReader,
+    DocumentFormat, DocumentReader, PassthroughReader, ReaderDiagnostics, ReaderHint, ReaderOutput,
+    ReaderRegistry,
 };
 pub use signature::{
     parse_ed25519_public_key_base64, verify_model_manifest, verify_ticket_signature,

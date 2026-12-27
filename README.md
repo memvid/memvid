@@ -163,6 +163,8 @@ Enable features as needed:
 memvid-core = { version = "2.0", features = ["lex", "vec", "temporal_track"] }
 ```
 
+For text-only ingestion, use `memvid-core = { version = "2", default-features = false, features = ["lex"] }`. Enable `office` for DOCX, PPTX, XLS and XLSX or `pdf` for PDF parsing. The default build includes both.
+
 
 ## Quick Start
 
