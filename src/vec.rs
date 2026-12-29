@@ -390,20 +390,23 @@ impl HnswVecIndex {
             static DEST: std::cell::RefCell<Vec<space::Neighbor<u32>>> = const { std::cell::RefCell::new(Vec::new()) };
         }
 
-        // ef_search: query-time search width. Higher = better recall, slower search.
-        // Default: 50 as per maintainer specification. Can be exposed as option later.
-        let ef_search = 50;
+        const EF_SEARCH: usize = 50;
+        if limit == 0 || self.ids.is_empty() {
+            return Vec::new();
+        }
+        let query_vec = query.to_vec();
+        if limit > EF_SEARCH || self.ids.len() < EF_SEARCH {
+            return self.search_exact(&query_vec, limit.min(self.ids.len()));
+        }
 
         SEARCHER.with(|searcher_cell| {
             DEST.with(|dest_cell| {
                 let mut searcher = searcher_cell.borrow_mut();
                 let mut dest = dest_cell.borrow_mut();
 
-                // Ensure dest has enough capacity
-                let required_size = limit.max(ef_search);
-                if dest.len() < required_size {
+                if dest.len() < limit {
                     dest.resize(
-                        required_size,
+                        limit,
                         space::Neighbor {
                             index: !0,
                             distance: 0,
@@ -411,19 +414,12 @@ impl HnswVecIndex {
                     );
                 }
 
-                // Convert query slice to Vec for the graph
-                let query_vec: Vec<f32> = query.to_vec();
-
-                let found = self.graph.nearest(
-                    &query_vec,
-                    ef_search,
-                    &mut searcher,
-                    &mut dest[..required_size],
-                );
+                let found =
+                    self.graph
+                        .nearest(&query_vec, EF_SEARCH, &mut searcher, &mut dest[..limit]);
 
                 found
                     .iter()
-                    .take(limit)
                     .map(|neighbor| VecSearchHit {
                         frame_id: self.ids[neighbor.index],
                         distance: (neighbor.distance as f32) / HNSW_DISTANCE_SCALE,
@@ -431,6 +427,31 @@ impl HnswVecIndex {
                     .collect()
             })
         })
+    }
+
+    // hnsw 0.11 copies into the whole destination even if fewer neighbors
+    // are reachable. Raising ef alone cannot guarantee a full slice. Scan
+    // the stored vectors for wide requests, retaining only the closest hits.
+    fn search_exact(&self, query: &Vec<f32>, limit: usize) -> Vec<VecSearchHit> {
+        let mut best = std::collections::BinaryHeap::with_capacity(limit);
+        for (i, &frame_id) in self.ids.iter().enumerate() {
+            let distance = Euclidean.distance(query, self.graph.feature(i));
+            let candidate = (distance, frame_id);
+            if best.len() < limit {
+                best.push(candidate);
+            } else if let Some(mut worst) = best.peek_mut() {
+                if candidate < *worst {
+                    *worst = candidate;
+                }
+            }
+        }
+        best.into_sorted_vec()
+            .into_iter()
+            .map(|(distance, frame_id)| VecSearchHit {
+                frame_id,
+                distance: (distance as f32) / HNSW_DISTANCE_SCALE,
+            })
+            .collect()
     }
 }
 
@@ -531,6 +552,7 @@ mod tests {
 
         // Query with a vector identical to frame_id=500
         let query: Vec<f32> = (0..dim).map(|_| 500.0_f32).collect();
+        assert_eq!(index.search(&query, 51).len(), 51);
         let hits = index.search(&query, 5);
 
         assert!(!hits.is_empty(), "Should find at least one hit");
@@ -542,6 +564,26 @@ mod tests {
             hits[0].distance < 0.001,
             "Distance to exact match should be near zero"
         );
+    }
+
+    #[test]
+    #[cfg(any(feature = "vec", feature = "hnsw_bench"))]
+    fn hnsw_search_respects_limits_beyond_default_width() {
+        let documents: Vec<_> = (0..64_u16)
+            .map(|i| VecDocument {
+                frame_id: FrameId::from(i),
+                embedding: vec![f32::from(i)],
+            })
+            .collect();
+        let index = HnswVecIndex::build(&documents).expect("build HNSW index");
+
+        for limit in [51, 64, usize::MAX, 5, 0] {
+            let hits = index.search(&[63.0], limit);
+            assert_eq!(hits.len(), limit.min(documents.len()));
+            for (rank, hit) in hits.iter().enumerate() {
+                assert_eq!(hit.frame_id, 63 - rank as FrameId);
+            }
+        }
     }
 
     /// Test HNSW serialization/deserialization roundtrip
